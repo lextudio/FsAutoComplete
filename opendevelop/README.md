@@ -10,6 +10,17 @@ What the fork adds to upstream, each one also offered upstream:
   faded. The defines are those the file is checked with (the project's, `COMPILED` or `INTERACTIVE` for a script, and
   `EDITING`). The `FSharp.InactiveCodeAnalyzer` setting turns it off.
 
+## What the package carries
+
+Only the binaries the server runs with, as `dotnet fsautocomplete.dll`: the files its `fsautocomplete.deps.json`
+lists. `opendevelop/pack.ps1` leaves out symbols, the native apphost and the Microsoft.Testing.Platform client
+(`FsAutoComplete.TestingPlatform.Client` and `.Protocol`, which only the Test Explorer endpoints load, and which
+OpenDevelop does not call), taking the client out of the deps.json too. Besides the binaries, the package holds
+`LICENSE.md` and, under `spdx/`, the restore graph and the dependencies' license metadata for OpenDevelop's notices.
+The license of FsAutoComplete itself is being clarified upstream
+([ionide/FsAutoComplete#1577](https://github.com/ionide/FsAutoComplete/issues/1577)): `LICENSE.md` and the package
+metadata say Apache-2.0, the README says MIT.
+
 ## Branches
 
 - `main` mirrors upstream's `main`; nothing of ours is committed there.

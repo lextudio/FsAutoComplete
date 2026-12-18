@@ -4,12 +4,12 @@
 # with `dotnet fsautocomplete.dll`, instead of restoring the nuget.org dotnet tool on each machine. This fork adds what
 # OpenDevelop needs and upstream does not have yet (see opendevelop/README.md).
 #
-# The package is deliberately not a dotnet tool: the framework-dependent publish output goes in whole under
-# lib/net10.0, and the add-in copies it with ExcludeAssets="all" + GeneratePathProperty. Its runtimeconfig rolls forward
+# The package is deliberately not a dotnet tool: the framework-dependent publish output, trimmed to the binaries the
+# server runs with, goes under lib/net10.0, and the add-in copies it with ExcludeAssets="all" + GeneratePathProperty. Its runtimeconfig rolls forward
 # to the latest major runtime, so it runs on the .NET SDK OpenDevelop is set to use.
 #
 # Usage:
-#   ./opendevelop/pack.ps1 -Version 0.88.2-lextudio.local
+#   ./opendevelop/pack.ps1 -Version 0.88.3-lextudio.local
 #
 [CmdletBinding()]
 param(
@@ -50,6 +50,51 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $serverOutput 'fsautocomplete.dll') -PathType Leaf)) {
         throw "The publish output has no fsautocomplete.dll: $serverOutput"
     }
+
+    # Ship the smallest set of binaries the server runs with. OpenDevelop starts it as `dotnet fsautocomplete.dll` and
+    # never asks for the Test Explorer, so these go:
+    # - the Microsoft.Testing.Platform client (FsAutoComplete.TestingPlatform.Client and its .Protocol), which only the
+    #   Test Explorer endpoints load; it is taken out of fsautocomplete.deps.json as well, so the host does not look for it;
+    # - every file the deps.json does not list: symbols, the native apphost, the Windows manifest.
+    $droppedProjects = @('FsAutoComplete.TestingPlatform.Client', 'FsAutoComplete.TestingPlatform.Client.Protocol')
+    $depsPath = Join-Path $serverOutput 'fsautocomplete.deps.json'
+    $deps = Get-Content -LiteralPath $depsPath -Raw | ConvertFrom-Json -AsHashtable
+    foreach ($target in $deps.targets.Values) {
+        foreach ($library in @($target.Keys)) {
+            if ($droppedProjects -contains ($library -split '/', 2)[0]) { $target.Remove($library); continue }
+            $dependencies = $target[$library].dependencies
+            if ($dependencies) { foreach ($name in $droppedProjects) { $dependencies.Remove($name) } }
+        }
+    }
+    foreach ($library in @($deps.libraries.Keys)) {
+        if ($droppedProjects -contains ($library -split '/', 2)[0]) { $deps.libraries.Remove($library) }
+    }
+    $deps | ConvertTo-Json -Depth 64 | Set-Content -LiteralPath $depsPath -Encoding utf8
+    # Package assets are listed by their path in the package but published flat; resources keep their culture folder and
+    # runtimeTargets keep their runtimes/<rid>/... path.
+    $keep = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($name in 'fsautocomplete.dll', 'fsautocomplete.deps.json', 'fsautocomplete.runtimeconfig.json') { [void]$keep.Add($name) }
+    foreach ($target in $deps.targets.Values) {
+        foreach ($library in $target.Values) {
+            foreach ($section in 'runtime', 'native') {
+                if ($library[$section]) { foreach ($asset in $library[$section].Keys) { [void]$keep.Add([IO.Path]::GetFileName($asset)) } }
+            }
+            if ($library.resources) {
+                foreach ($asset in $library.resources.Keys) { [void]$keep.Add("$($library.resources[$asset].locale)/$([IO.Path]::GetFileName($asset))") }
+            }
+            if ($library.runtimeTargets) { foreach ($asset in $library.runtimeTargets.Keys) { [void]$keep.Add($asset) } }
+        }
+    }
+    foreach ($file in @(Get-ChildItem -LiteralPath $serverOutput -Recurse -File)) {
+        $relative = [IO.Path]::GetRelativePath($serverOutput, $file.FullName).Replace('\', '/')
+        if (-not $keep.Contains($relative)) { Remove-Item -LiteralPath $file.FullName -Force }
+    }
+    Get-ChildItem -LiteralPath $serverOutput -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending |
+        Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force) } | Remove-Item -Force
+    $missing = @($keep | Where-Object { -not (Test-Path -LiteralPath (Join-Path $serverOutput $_) -PathType Leaf) })
+    if ($missing.Count -gt 0) { throw "The publish output lacks files its deps.json lists: $($missing -join ', ')" }
+    & dotnet (Join-Path $serverOutput 'fsautocomplete.dll') --version
+    if ($LASTEXITCODE -ne 0) { throw 'The trimmed server does not start.' }
 
     # OpenDevelop's SPDX collector reads a consumed program's restore graph; ship it with the package, and with it the
     # nuspec and license file of every package it resolved: a host that restores only this package has none of them in
