@@ -1,0 +1,56 @@
+name: Publish the OpenDevelop package
+
+# OpenDevelop's F# Binding ships this fork's fsautocomplete inside the add-in (see opendevelop/README.md). Build it once
+# here and publish it as LeXtudio.FsAutoComplete to lextudio's GitHub Packages; OpenDevelop restores the version pinned in
+# its Directory.Packages.props. After a run, move that pin to the version this workflow printed.
+
+on:
+  workflow_dispatch:
+  push:
+    # opendevelop is the branch OpenDevelop ships (see opendevelop/README.md); main mirrors upstream.
+    branches: [opendevelop]
+    # The workflow file itself is deliberately not in the filter: editing the pipeline must not publish a new version.
+    paths:
+      - 'src/**'
+      - 'opendevelop/**'
+      - 'paket.lock'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-opendevelop-package
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Pack and publish LeXtudio.FsAutoComplete
+    # Only what OpenDevelop ships is published, also when the workflow is started by hand from another branch.
+    if: github.ref == 'refs/heads/opendevelop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Pack
+        id: pack
+        shell: pwsh
+        run: |
+          $heading = Select-String -LiteralPath CHANGELOG.md -Pattern '^## \[(\d+\.\d+\.\d+)\]' | Select-Object -First 1
+          $version = "$($heading.Matches[0].Groups[1].Value)-lextudio.${{ github.run_id }}.${{ github.run_attempt }}"
+          ./opendevelop/pack.ps1 -Version $version
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Push
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $packages = @(Get-ChildItem -LiteralPath artifacts/packages -Filter *.nupkg)
+          if ($packages.Count -ne 1) { throw "Expected one package, found $($packages.Count)." }
+          & dotnet nuget push $packages[0].FullName --source https://nuget.pkg.github.com/lextudio/index.json --api-key $env:GITHUB_TOKEN --skip-duplicate
+          if ($LASTEXITCODE -ne 0) { throw "Pushing $($packages[0].Name) failed." }
+          Write-Host "Published LeXtudio.FsAutoComplete ${{ steps.pack.outputs.version }}"
+          "Published **LeXtudio.FsAutoComplete ${{ steps.pack.outputs.version }}**." >> $env:GITHUB_STEP_SUMMARY
