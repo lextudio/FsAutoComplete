@@ -161,6 +161,39 @@ let private gotoTest state =
         })
 
       testCaseAsync
+        "Go-to-definition on nested types of a C# assembly"
+        (async {
+          let! server, _path, externalPath, _definitionPath = server
+
+          for position, declaration in
+            [
+              // the constructor, which the source does not write: its type
+              { Line = 28u; Character = 33u }, "class Nested"
+              { Line = 29u; Character = 27u }, "int Value;"
+              // a method of the declaring type with a parameter of the nested one
+              { Line = 30u; Character = 32u }, "int Take("
+            ] do
+            let p: DefinitionParams =
+              {
+                TextDocument =
+                  {
+                    Uri = Path.FilePathToUri externalPath
+                  }
+                Position = position
+                WorkDoneToken = None
+                PartialResultToken = None
+              }
+
+            let! res = server.TextDocumentDefinition p
+
+            match res with
+            | Result.Ok(Some(U2.C1(U2.C1 r))) ->
+              let line = File.ReadAllLines(Path.FileUriToLocalPath r.Uri).[int r.Range.Start.Line]
+              Expect.stringContains line declaration "should point to the declaration"
+            | res -> failtestf "Should get a single location, instead got %A" res
+        })
+
+      testCaseAsync
         "Go-to-definition-with-line-directive"
         (async {
           let! server, path, _externalPath, _definitionPath = server

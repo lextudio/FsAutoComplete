@@ -3,12 +3,14 @@
 This is lextudio's fork of [fsautocomplete](https://github.com/ionide/FsAutoComplete), the F# language server. OpenDevelop's
 F# Binding ships it inside the add-in as the `LeXtudio.FsAutoComplete` package and starts it with `dotnet fsautocomplete.dll`.
 
-What the fork adds to upstream, each one also offered upstream:
+What the fork adds to upstream:
 
 - Inactive code ([ionide/FsAutoComplete#1576](https://github.com/ionide/FsAutoComplete/pull/1576)): the code that conditional compilation (`#if`, `#elif`, `#else`) switches off is reported as a hint
   diagnostic `FSAC0005` tagged `Unnecessary`, the way rust-analyzer reports inactive `#[cfg]` code, so editors draw it
   faded. The defines are those the file is checked with (the project's, `COMPILED` or `INTERACTIVE` for a script, and
   `EDITING`). The `FSharp.InactiveCodeAnalyzer` setting turns it off.
+- Go To Definition on a nested type of a C# or VB assembly, on its members and on members that take one; and on a constructor
+  the source does not write, which goes to its type. Not offered upstream yet.
 
 ## What the package carries
 

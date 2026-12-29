@@ -25,3 +25,7 @@ let b = B()
 b.Value |> ignore
 
 let cc = GoToCSharp.Class1()
+
+let nested = GoToCSharp.Outer.Nested()
+let nestedValue = nested.Value
+let taken = GoToCSharp.Outer().Take nested

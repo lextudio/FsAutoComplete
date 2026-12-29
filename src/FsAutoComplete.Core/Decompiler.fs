@@ -17,12 +17,14 @@ open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.EditorServices
 
-type TextWriterWithLocationFinder(tokenWriter: TextWriterTokenWriter, formattingPolicy, symbol: ISymbol option) =
+type TextWriterWithLocationFinder
+  (tokenWriter: TextWriterTokenWriter, formattingPolicy, symbol: ISymbol option, declaringType: ITypeDefinition) =
   inherit CSharpOutputVisitor(tokenWriter, formattingPolicy)
 
   let tokenWriter = tokenWriter
 
   let mutable matchingLocation = None
+  let mutable typeLocation = None
 
   let saveMatchingSymbol (node: #AstNode) =
     let result = node.GetResolveResult()
@@ -53,9 +55,14 @@ type TextWriterWithLocationFinder(tokenWriter: TextWriterTokenWriter, formatting
 
   override this.VisitTypeDeclaration(declaration: TypeDeclaration) =
     saveMatchingSymbol declaration
+
+    if declaration.GetResolveResult().GetSymbol() = (declaringType :> ISymbol) then
+      typeLocation <- Some tokenWriter.Location
+
     ``base``.VisitTypeDeclaration(declaration)
 
-  member __.MatchingLocation = matchingLocation
+  /// Where the symbol is declared; its type for one the source does not write, such as a default constructor.
+  member __.MatchingLocation = matchingLocation |> Option.orElse typeLocation
 
 /// For NuGet packages: if the assembly is in a "ref" folder, try the corresponding "lib" folder.
 /// E.g. .../some.package/1.0.0/ref/net8.0/Foo.dll → .../some.package/1.0.0/lib/net8.0/Foo.dll
@@ -135,15 +142,30 @@ let decompileTypeAndFindLocation
   let sw = new StringWriter()
 
   let writerVisitor =
-    TextWriterWithLocationFinder(TextWriterTokenWriter(sw), FormattingOptionsFactory.CreateSharpDevelop(), symbol)
+    TextWriterWithLocationFinder(
+      TextWriterTokenWriter(sw),
+      FormattingOptionsFactory.CreateSharpDevelop(),
+      symbol,
+      typeDefinition
+    )
 
   let syntaxTree = typeDefinition.FullTypeName |> decompiler.DecompileType
 
   syntaxTree.AcceptVisitor(writerVisitor)
   sw.GetStringBuilder() |> string, writerVisitor.MatchingLocation
 
+/// Finds a type by the name FCS gives it. FCS separates a nested type from its declaring type with '.', as it does namespaces,
+/// where the decompiler expects '+': tries the last separators one after the other. Null when there is no such type.
 let resolveType (typeSystem: IDecompilerTypeSystem) (typeName: string) =
-  typeName |> FullTypeName |> typeSystem.MainModule.GetTypeDefinition
+  let rec find (name: string) =
+    match name |> FullTypeName |> typeSystem.MainModule.GetTypeDefinition with
+    | null ->
+      match name.LastIndexOf '.' with
+      | -1 -> null
+      | i -> find (name.Substring(0, i) + "+" + name.Substring(i + 1))
+    | typeDef -> typeDef
+
+  find typeName
 
 let rec formatExtTypeFullName externalType =
   match externalType with
@@ -166,7 +188,7 @@ let areSameTypes (typeArguments: IReadOnlyList<IType>) ((mParam, paramSym): IPar
       typeArguments
       |> Seq.fold
         (fun (str: string) t -> str.Replace(t.ReflectionName, t.Name))
-        (mParam.Type.ReflectionName.Trim([| '&'; ' ' |]))
+        (mParam.Type.ReflectionName.Trim([| '&'; ' ' |]).Replace('+', '.'))
 
     let extTypeFullName = formatExtTypeFullName extType
     parameterTypeFullName = extTypeFullName
